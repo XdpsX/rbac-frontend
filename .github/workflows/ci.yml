@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  # Trigger CI on push to any branch (early testing on feature branches)
+  push:
+    branches: [ "**" ]
+  # Trigger CI on pull request creation/updates targetting main
+  pull_request:
+    branches: [ main ]
+
+# Cancel any previous runs of the same workflow if new commits are pushed.
+# NOTE: Using a group based on PR number or branch ref is the most resource-efficient setup.
+# Edge case: If a push and a PR synchronize event occur simultaneously, it might cancel the PR build.
+# This is an acceptable trade-off to drastically reduce CI costs and queue times.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-process:
+    name: Code Quality & Testing
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Fetch all history so git diff can work for finding changed files relative to main
+          fetch-depth: 0 
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      # Test Optimization:
+      # - For main branch or Pull Requests -> Run ALL tests and generate coverage report.
+      # - For feature branch pushes -> Run ONLY tests affected by changes relative to origin/main (super fast).
+      - name: Run tests (All or Affected)
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ] || [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "Running all tests with coverage..."
+            npm test -- --run --coverage
+          else
+            echo "Running only changed tests..."
+            npm test -- --run --changed=origin/main --passWithNoTests
+          fi
+        env:
+          CI: true
